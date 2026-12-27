@@ -11,6 +11,11 @@ import {
   createQueuedMessageTestRig,
   type QueuedMessageTestRig
 } from '../../../../native-chat/agent-session-wire/host/testing/structured-agent-session-queued-message-rig.test-fixture'
+import {
+  appendFailedTurn,
+  appendUsageLimitedTurn
+} from '../../../../native-chat/agent-session-wire/host/testing/structured-agent-session-usage-limited-turn.test-fixture'
+import { agentSessionFailureFact } from '#shared/agent-session/failures/agent-session-failure'
 import { OrchestrationDb } from '../../db/orchestration-db'
 import {
   createRuntimeRestoredMailRedrive,
@@ -46,15 +51,28 @@ afterEach(async () => {
 })
 
 type Quit = 'idle' | 'starting' | 'mid-turn' | 'stopped' | 'closed' | 'asleep'
+type Failure = { resetsAt: number | null } | 'signed-out'
+const MINUTE = 60_000
 
 /** A bot chat holds a handoff the chat accepted while its agent worked, then the app quits. */
-async function botChatHoldingMail(quit: Quit = 'idle') {
+async function botChatHoldingMail(quit: Quit = 'idle', failure?: Failure) {
+  let clock = NOW
   const database = new OrchestrationDb(':memory:')
   db = database
   // Read on each open: `starting` keeps a later start unproven until it is turned off.
   const options: Parameters<typeof createQueuedMessageTestRig>[0] = {
     sessionId: SESSION,
     restartable: true,
+    now: () => clock,
+    ...(failure
+      ? {
+          usageLimitAutoContinue: {
+            isEnabled: () => false,
+            isWorkspaceAsleep: () => false,
+            subscribe: () => () => {}
+          }
+        }
+      : {}),
     ...(quit === 'asleep'
       ? {
           usageLimitAutoContinue: {
@@ -131,6 +149,12 @@ async function botChatHoldingMail(quit: Quit = 'idle') {
     ])
     await sink.written?.()
   }
+  if (failure === 'signed-out') {
+    const turn = { fence: child.fence, name: 'signed-out' }
+    await appendFailedTurn(current.journal(), turn, agentSessionFailureFact('notSignedIn'))
+  } else if (failure) {
+    await appendUsageLimitedTurn(current.journal(), { fence: child.fence, ...failure })
+  }
   if (quit === 'starting') {
     // The agent rested, then the handoff started it again, and the app quit before it was ready.
     await current.host.serialize(SESSION, () =>
@@ -202,7 +226,36 @@ async function botChatHoldingMail(quit: Quit = 'idle') {
     expect(database.inbox.getMessageById(message.id)?.read).toBeFalsy()
   }
 
-  return { current, launchRedrive, deliverOnce, expectHandedOverOnce, expectStillHeld }
+  /** Moves the clock past the limit and sweeps until the limit lets the mail go, if it ever does. */
+  const passLimit = async (from: number) => {
+    let released = false
+    current.host.deps.onLimitedMailReleased = () => {
+      released = true
+    }
+    for (let minute = from; minute < from + 8 && !released; minute++) {
+      clock = NOW + minute * MINUTE
+      await current.host.usageLimitContinue.tick()
+    }
+    return released
+  }
+
+  /** The agent's start voids the limit's release, so the next sweeps give it again, as in the app. */
+  const sweepUntilHandedOver = () =>
+    eventually(async () => {
+      clock += MINUTE
+      await current.host.usageLimitContinue.tick()
+      expect(current.dispatch.mock.calls.length).toBe(dispatches + 1)
+    })
+
+  return {
+    current,
+    passLimit,
+    sweepUntilHandedOver,
+    launchRedrive,
+    deliverOnce,
+    expectHandedOverOnce,
+    expectStillHeld
+  }
 }
 
 const allowThisChat = () => allowBotChatRestartWake((sessionId) => sessionId === SESSION)
@@ -230,4 +283,37 @@ it('hands the handoff over once when an ordinary pass overlaps the launch redriv
       JSON.stringify(call.body).includes('Handoff sent just before restart')
     )
   ).toHaveLength(1)
+})
+
+it.each([
+  { limit: 'names no reset', resetsAt: null, ends: 10 },
+  { limit: 'names a reset', resetsAt: NOW + 5 * MINUTE, ends: 5 },
+  { limit: 'ended while Orca was closed', resetsAt: NOW + 5 * MINUTE, ends: 600 }
+])('hands the handoff over once after a limit that $limit', async ({ resetsAt, ends }) => {
+  const chat = await botChatHoldingMail('idle', { resetsAt })
+  allowThisChat()
+  await Promise.all(chat.launchRedrive().passes)
+  await chat.expectStillHeld()
+
+  expect(await chat.passLimit(ends)).toBe(true)
+  await Promise.all(chat.launchRedrive().passes)
+  await chat.sweepUntilHandedOver()
+  await chat.expectHandedOverOnce()
+  await Promise.all(chat.launchRedrive().passes)
+  expect(
+    chat.current.dispatch.mock.calls.filter(([call]) =>
+      JSON.stringify(call.body).includes('Handoff sent just before restart')
+    )
+  ).toHaveLength(1)
+})
+
+it.each([
+  { hold: 'a sign-in failure', quit: 'idle', failure: 'signed-out' },
+  { hold: 'its owner’s Stop before the limit', quit: 'stopped', failure: { resetsAt: null } }
+] as const)('leaves a bot chat held by $hold', async ({ quit, failure }) => {
+  const chat = await botChatHoldingMail(quit, failure)
+  allowThisChat()
+  await chat.passLimit(10)
+  await Promise.all(chat.launchRedrive().passes)
+  await chat.expectStillHeld()
 })

@@ -112,7 +112,7 @@ export type RuntimeStructuredAgentSessionHostBootstrapContext = {
   /** Piggybacked on the existing idle-sweep tick; runs at most once per day. */
   onIdleSweepTick?: (now: number) => Promise<void> | void
   /** Mail restored before chats could be resolved; run once per install. */
-  redriveRestoredStructuredMail: () => void
+  redriveRestoredStructuredMail: (onlyChat?: (sessionId: string | undefined) => boolean) => void
 }
 
 export async function ensureRuntimeStructuredAgentSessionHost(
@@ -235,6 +235,8 @@ export async function ensureRuntimeStructuredAgentSessionHost(
       onSessionTabHidden: (sessionId) => context.onStructuredSessionTabHidden(sessionId),
       queuedAgentMessageOwed: (sessionId, from) =>
         context.structuredChatMessageOwed(sessionId, from),
+      onLimitedMailReleased: (limited) =>
+        context.redriveRestoredStructuredMail((sessionId) => sessionId === limited),
       assertNoTerminalWriter: (record) => context.assertStructuredChatAcquireAdmissible(record),
       attentionDelivery: createStructuredAttentionMobileDelivery({
         readNotificationSettings: () => context.requireStore().getSettings().notifications,

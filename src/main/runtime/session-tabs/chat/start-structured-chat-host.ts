@@ -101,7 +101,7 @@ function sessionEventDeps(
     onStructuredSessionStatusForMail: (summary) => structuredSessionMail.onStatus(summary),
     onStructuredSessionTabHidden: (sessionId) => structuredSessionMail.onTabHidden(sessionId),
     structuredChatMessageOwed: (sessionId, from) => structuredSessionMail.owed(sessionId, from),
-    redriveRestoredStructuredMail: () => mail.redriveRestoredStructuredMail(),
+    redriveRestoredStructuredMail: (onlyChat) => mail.redriveRestoredStructuredMail(onlyChat),
     workerAutoReleaseActivity: workers().workerAutoReleaseActivity,
     workerTurnStopReportDeps: {
       ...workers().workerTurnStopReportDeps,

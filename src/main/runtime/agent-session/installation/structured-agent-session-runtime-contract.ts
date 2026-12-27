@@ -162,6 +162,7 @@ export type StructuredAgentSessionRuntimeDeps = StructuredAgentSessionTransportO
   autoVersionFallback?: StructuredAgentSessionHostDeps['autoVersionFallback']
   /** See `StructuredAgentSessionHostDeps.queuedAgentMessageOwed`. */
   queuedAgentMessageOwed?: StructuredAgentSessionHostDeps['queuedAgentMessageOwed']
+  onLimitedMailReleased?: StructuredAgentSessionHostDeps['onLimitedMailReleased']
   resolveCodexAccountKind?: (home: string) => AgentSessionAccountKind | undefined
   /** Launch prep's sync for a probed home; see `CodexModelCatalogProbeDeps.prepareHome`. */
   prepareCodexCatalogProbeHome?: (homePath: string) => boolean | void | Promise<boolean | void>

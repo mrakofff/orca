@@ -223,6 +223,9 @@ export function start(
           queue.mailRelease = current(true) ? { turnItemId: cut.turnItemId, current } : undefined
           if (previous !== queue.mailRelease?.turnItemId && queue.waitingCount() !== 0) {
             host.queued.refresh(id)
+            if (queue.mailRelease) {
+              context.deps.onLimitedMailReleased?.(id)
+            }
             return Boolean(queue.mailRelease)
           }
           return false

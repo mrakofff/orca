@@ -64,7 +64,7 @@ export type JournalWriterCoreOperation =
     }
   | { kind: 'dispatch'; input: ResolveDispatchInput; onlyIfUnsettled?: true }
   | { kind: 'stop'; event: Omit<JournalStopEvent, 'at'>; fence: number }
-  | { kind: 'queue-resume'; fence: number; onlyRestarted?: true }
+  | { kind: 'queue-resume'; fence: number; onlyRestarted?: true; releasedMailTurn?: string }
   | { kind: 'queue-reopen'; fence: number; since?: number; cause: JournalQueueReopenCause }
 
 export type JournalWriterOperation =
